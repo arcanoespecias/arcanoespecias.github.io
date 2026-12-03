@@ -8366,11 +8366,11 @@ const Pages = {
     var h = '<div class="g2">' +
       // Titulo
       '<div class="form-group"><label>Titulo <span id="be-titulo-count" class="text-xs text-muted ml-4"></span></label>' +
-        '<input type="text" class="input" id="be-titulo" value="' + (articulo.titulo || '').replace(/"/g, '&quot;') + '" placeholder="50-60 caracteres recomendados" oninput="Pages._updateSEOIndicators()">' +
+        '<input type="text" class="input" id="be-titulo" value="' + (articulo.titulo || '').replace(/"/g, '&quot;') + '" placeholder="50-60 caracteres recomendados" oninput="Pages._updateLivePreview();Pages._updateSEOIndicators()">' +
       '</div>' +
       // Subtitulo
       '<div class="form-group"><label>Subtitulo <span id="be-subtitulo-count" class="text-xs text-muted ml-4"></span></label>' +
-        '<input type="text" class="input" id="be-subtitulo" value="' + (articulo.subtitulo || '').replace(/"/g, '&quot;') + '" placeholder="100-160 caracteres" oninput="Pages._updateSEOIndicators()">' +
+        '<input type="text" class="input" id="be-subtitulo" value="' + (articulo.subtitulo || '').replace(/"/g, '&quot;') + '" placeholder="100-160 caracteres" oninput="Pages._updateLivePreview();Pages._updateSEOIndicators()">' +
       '</div>' +
     '</div>' +
 
@@ -8531,7 +8531,45 @@ const Pages = {
     var ta = document.getElementById('be-contenido');
     var prev = document.getElementById('be-live-preview');
     if (!ta || !prev) return;
-    prev.innerHTML = ta.value;
+
+    var titulo = (document.getElementById('be-titulo') || {}).value || '';
+    var sub = (document.getElementById('be-subtitulo') || {}).value || '';
+    var cat = (document.getElementById('be-categoria') || {}).value || 'Historias';
+    var imgInput = document.getElementById('be-imagen-url');
+    var img = (imgInput && imgInput.value) ? imgInput.value : '';
+
+    // Construir vista previa con título, subtítulo, imagen (hero compuesto) y contenido
+    var html = '';
+
+    // Hero compuesto (imagen de fondo + texto encima) si hay imagen
+    if (img) {
+      html += '<div style="position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:8px;margin-bottom:20px;background:#11100E">';
+      html += '<div style="position:absolute;inset:0;background-image:url(\'' + img + '\');background-size:cover;background-position:center right"></div>';
+      html += '<div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(17,16,14,0.92) 0%,rgba(17,16,14,0.85) 18%,rgba(17,16,14,0.55) 35%,rgba(17,16,14,0.20) 50%,rgba(17,16,14,0) 65%)"></div>';
+      html += '<div style="position:absolute;top:0;left:0;width:55%;height:100%;padding:24px 20px 20px 28px;display:flex;flex-direction:column;justify-content:flex-start">';
+      html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">';
+      html += '<span style="font-family:Montserrat,sans-serif;font-weight:300;font-size:11px;letter-spacing:0.5em;color:#F4EFE6;text-transform:uppercase;margin-right:-0.5em">ARCANO</span>';
+      html += '<span style="width:24px;height:1px;background:#D99B27"></span>';
+      html += '</div>';
+      html += '<div style="font-size:9px;letter-spacing:0.3em;color:#D99B27;text-transform:uppercase;margin-bottom:12px;font-weight:500">' + esc(cat) + '</div>';
+      if (titulo) {
+        html += '<div style="font-family:Playfair Display,serif;font-weight:700;font-size:28px;line-height:1.1;color:#F4EFE6;margin-bottom:10px;text-shadow:0 2px 8px rgba(0,0,0,0.6)">' + esc(titulo) + '</div>';
+      }
+      if (sub) {
+        html += '<div style="font-size:11px;line-height:1.4;color:#E9E3D9;opacity:0.9;max-width:240px">' + esc(sub) + '</div>';
+      }
+      html += '</div></div>';
+    } else {
+      // Sin imagen: mostrar título y subtítulo como texto normal
+      if (titulo) html += '<h2 style="color:var(--gold);font-size:1.4rem;margin-bottom:6px">' + esc(titulo) + '</h2>';
+      if (sub) html += '<p style="color:var(--muted);font-size:0.95rem;margin-bottom:16px;font-style:italic">' + esc(sub) + '</p>';
+      html += '<p style="color:var(--muted);font-size:0.85rem;margin-bottom:16px;padding:8px;background:var(--bg2);border-radius:6px;border:1px dashed var(--border)">📷 Subí una imagen para ver la portada con texto compuesto</p>';
+    }
+
+    // Contenido del artículo
+    html += '<div class="preview-content">' + ta.value + '</div>';
+
+    prev.innerHTML = html;
   },
 
   // === Indicadores SEO en vivo ===
@@ -9328,6 +9366,8 @@ const Pages = {
           if (urlInput) urlInput.value = url;
           if (prev) prev.innerHTML = '<img src="' + url + '" style="width:100%;height:100%;object-fit:cover">';
           if (statusEl) statusEl.innerHTML = '<span style="color:var(--green)">Imagen subida</span>';
+          // Actualizar vista previa para mostrar el hero compuesto
+          Pages._updateLivePreview();
         }).catch(function(err) {
           alert('Error al subir imagen: ' + (err.message || err));
           if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Error</span>';
