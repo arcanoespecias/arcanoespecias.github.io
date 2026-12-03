@@ -1065,30 +1065,17 @@ async function generateBlog(env, opts) {
     return { articulo, log, dryRun: true };
   }
 
-  // 9. Generar imagen con Workers AI
-  log.push('Generando imagen con Workers AI...');
-  const imgResp = await fetch('https://arcanoespecias.com/api/generar-imagen', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      prompt: articulo.imagen_prompt || `professional photography of ${tema.especia} on rustic wooden surface, overhead angle, natural light, no text, no letters, vibrant colors`,
-      width: 1024, height: 768
-    })
-  });
-  const imgData = await imgResp.json();
-  if (!imgData.ok) throw new Error('Error generando imagen: ' + (imgData.error || 'desconocido'));
-  log.push('Imagen generada OK');
+  // 9. NO generar imagen — el admin la sube manualmente desde el panel.
+  //    El campo imagen_prompt queda guardado en Firebase para que el admin
+  //    lo vea y lo use como guía para generar la imagen por otro lado.
+  articulo.imagen_url = '';
+  log.push('Sin imagen automática — el admin la sube manualmente');
+  log.push(`imagen_prompt guardado: "${(articulo.imagen_prompt || '').substring(0, 80)}..."`);
 
-  // 10. Subir imagen a GitHub
-  log.push('Subiendo imagen a GitHub...');
-  const { url: imageUrl } = await uploadImage(env, articulo.slug_publicado, imgData.image, 'blog');
-  articulo.imagen_url = imageUrl;
-  log.push(`Imagen subida: ${imageUrl}`);
-
-  // 11. Guardar en Firebase como BORRADOR (publicado=false)
-  log.push('Guardando artículo en Firebase (publicado=false, borrador pendiente de aprobación)...');
+  // 10. Guardar en Firebase como BORRADOR (publicado=false, sin imagen)
+  log.push('Guardando artículo en Firebase (publicado=false, sin imagen)...');
   const fbResult = await fbAdminPost(env, '/arcano/db/blog', articulo);
-  articulo._key = fbResult?.name || null;  // Firebase devuelve { name: "-Lx9..." }
+  articulo._key = fbResult?.name || null;
   log.push(`Artículo guardado (key=${articulo._key || 'n/a'})`);
 
   // 12. NO subir HTML individual, NO regenerar índice, NO append al sitemap.
@@ -1548,6 +1535,22 @@ function generateBlogHTML(articulo, imageUrl, especiaPrincipal) {
   const keywordsStr = (articulo.keywords || []).join(', ');
   const catClass = catToClass(categoria);
 
+  // Construir título con palabras destacadas en cursiva dorada
+  const titleWords = (articulo.titulo || '').split(/\s+/).filter(w => w.length >= 5);
+  const italicWords = titleWords.sort((a, b) => b.length - a.length).slice(0, 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  let titleHTML = titulo;
+  for (const word of italicWords) {
+    const re = new RegExp('\\b(' + word + ')\\b');
+    titleHTML = titleHTML.replace(re, '<em>$1</em>');
+  }
+
+  // FAQs
+  const faqs = Array.isArray(articulo.faqs) ? articulo.faqs.filter(f => f && f.q && f.a) : [];
+  const faqSchema = faqs.length > 0 ? {
+    '@context': 'https://schema.org', '@type': 'FAQPage',
+    mainEntity: faqs.map(f => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } }))
+  } : null;
+
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -1558,7 +1561,7 @@ function generateBlogHTML(articulo, imageUrl, especiaPrincipal) {
 <link rel="canonical" href="${url}">
 <meta name="keywords" content="${escHtml(keywordsStr)}">
 <meta name="robots" content="index, follow, max-image-preview:large">
-<meta name="theme-color" content="${t.accent}">
+<meta name="theme-color" content="#11100E">
 <meta property="og:type" content="article">
 <meta property="og:title" content="${titulo}">
 <meta property="og:description" content="${descripcion}">
@@ -1575,29 +1578,60 @@ function generateBlogHTML(articulo, imageUrl, especiaPrincipal) {
 <meta name="twitter:image" content="${img}">
 <script type="application/ld+json">${JSON.stringify(schema)}</script>
 <script type="application/ld+json">${JSON.stringify(bc)}</script>
-<!-- Fuentes Google -->
+${faqSchema ? `<script type="application/ld+json">${JSON.stringify(faqSchema)}</script>` : ''}
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Merriweather:wght@400;700&family=Poppins:wght@600;700&family=Inter:wght@400;500&family=IBM+Plex+Sans:wght@500;600&family=IBM+Plex+Serif:wght@400;600&family=Mulish:wght@600;700&family=Lora:wght@400;700&family=Source+Serif+Pro:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500;1,600;1,700&family=Montserrat:wght@200;300;400;500;600;700&family=Merriweather:wght@400;700&family=IBM+Plex+Sans:wght@500;600&family=IBM+Plex+Serif:wght@400;600&family=Mulish:wght@600;700&family=Lora:wght@400;700&family=Source+Serif+Pro:wght@400;700&family=Poppins:wght@600;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
 <style>
 ${generateBlogCSS(t)}
+.faq-section{margin-top:48px;padding-top:32px;border-top:2px solid ${t.bgAccent}}
+.faq-section h2{font-family:${t.headingFont};color:${t.textPrimary};font-size:1.6rem;margin-bottom:20px;font-weight:700}
+.faq-item{margin-bottom:18px;padding:16px 20px;background:${t.bgAccent};border-radius:8px;border-left:3px solid ${t.accent}}
+.faq-item h3{font-family:${t.headingFont};color:${t.textPrimary};font-size:1.05rem;margin:0 0 8px;font-weight:600}
+.faq-item p{margin:0;color:${t.textPrimary};font-size:.95rem;line-height:1.6}
+.hero-cover{position:relative;width:100%;max-width:1200px;margin:0 -18px 32px;aspect-ratio:16/9;overflow:hidden;background:#11100E}
+.hero-cover-img{position:absolute;inset:0;width:100%;height:100%;background-size:cover;background-position:center right;background-repeat:no-repeat;z-index:1}
+.hero-overlay{position:absolute;inset:0;background:linear-gradient(90deg,rgba(17,16,14,0.92) 0%,rgba(17,16,14,0.85) 18%,rgba(17,16,14,0.55) 35%,rgba(17,16,14,0.20) 50%,rgba(17,16,14,0) 65%);z-index:2;pointer-events:none}
+.hero-text{position:absolute;top:0;left:0;width:50%;height:100%;padding:36px 24px 32px 36px;display:flex;flex-direction:column;z-index:3;color:#F4EFE6}
+.hero-brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.hero-brand-name{font-family:'Montserrat',sans-serif;font-weight:300;font-size:14px;letter-spacing:0.5em;color:#F4EFE6;text-transform:uppercase;margin-right:-0.5em}
+.hero-brand-line{width:32px;height:1.5px;background:#D99B27;flex-shrink:0}
+.hero-cat{font-family:'Montserrat',sans-serif;font-weight:500;font-size:10px;letter-spacing:0.35em;color:#D99B27;text-transform:uppercase;margin-bottom:18px;opacity:0.85}
+.hero-title{font-family:'Playfair Display',serif;font-weight:700;font-size:42px;line-height:1.05;letter-spacing:-0.02em;color:#F4EFE6;margin:0 0 16px;text-shadow:0 2px 12px rgba(0,0,0,0.6)}
+.hero-title em{font-style:italic;color:#D99B27;font-weight:600}
+.hero-sub{font-family:'Montserrat',sans-serif;font-weight:400;font-size:13px;line-height:1.5;color:#E9E3D9;margin:0 0 16px;max-width:340px;opacity:0.92}
+.hero-bottom{display:flex;align-items:center;gap:10px;margin-top:auto}
+.hero-bottom-line{width:24px;height:1px;background:#D99B27;opacity:0.7}
+.hero-bottom-text{font-family:'Montserrat',sans-serif;font-weight:300;font-size:9px;letter-spacing:0.4em;color:#C99736;text-transform:uppercase;opacity:0.8}
+@media(max-width:680px){.hero-cover{margin:0 -14px 24px}.hero-text{width:75%;padding:24px 18px 22px 22px}.hero-title{font-size:28px}.hero-sub{font-size:12px;max-width:240px}.hero-brand-name{font-size:12px;letter-spacing:0.4em}.hero-cat{font-size:9px;margin-bottom:14px}.hero-overlay{background:linear-gradient(180deg,rgba(17,16,14,0.92) 0%,rgba(17,16,14,0.75) 50%,rgba(17,16,14,0.4) 100%)}}
 </style>
 </head>
 <body class="blog-cat-${catClass}">
 <div class="container">
 <a href="${BASE_URL}/blog/" class="back">&larr; Volver al Blog</a>
-<div class="header-meta">${escHtml(categoria)}${especiaPrincipal ? ' · ' + escHtml(especiaPrincipal) : ''}</div>
-<h1>${titulo}</h1>
-${articulo.subtitulo ? `<div class="subtitulo">${escHtml(articulo.subtitulo)}</div>` : ''}
+${img ? `<div class="hero-cover" role="img" aria-label="${titulo}">
+<div class="hero-cover-img" style="background-image:url('${escHtml(img)}')"></div>
+<div class="hero-overlay"></div>
+<div class="hero-text">
+<div class="hero-brand"><div class="hero-brand-name">ARCANO</div><div class="hero-brand-line"></div></div>
+<div class="hero-cat">${escHtml(categoria)}</div>
+<h1 class="hero-title">${titleHTML}</h1>
+${articulo.subtitulo ? `<p class="hero-sub">${escHtml(articulo.subtitulo)}</p>` : ''}
+<div class="hero-bottom"><div class="hero-bottom-line"></div><div class="hero-bottom-text">ESPECIAS &amp; BLENDS</div></div>
+</div>
+</div>` : `<h1>${titleHTML}</h1>`}
 <div class="meta">
 ${articulo.fecha ? `<span>${escHtml(articulo.fecha)}</span>` : ''}
 ${articulo.tiempoLectura ? `<span>${escHtml(articulo.tiempoLectura)}</span>` : ''}
 <span class="badge">${escHtml(categoria)}</span>
 </div>
-${img ? `<img class="hero" src="${escHtml(img)}" alt="${titulo}" loading="lazy">` : ''}
 <div class="content">
 ${contenidoFinal}
 </div>
+${faqs.length > 0 ? `<section class="faq-section">
+<h2>Preguntas frecuentes</h2>
+${faqs.map(f => `<div class="faq-item"><h3>${escHtml(f.q)}</h3><p>${escHtml(f.a)}</p></div>`).join('')}
+</section>` : ''}
 ${keywordsStr ? `<div class="keywords-row"><strong>Keywords:</strong> ${escHtml(keywordsStr)}</div>` : ''}
 <div class="footer">
 <p><a href="${BASE_URL}/blog/">← Volver al Blog</a> · <a href="${BASE_URL}/">Ir a la tienda</a></p>
