@@ -8453,6 +8453,7 @@ const Pages = {
     body.innerHTML = h;
     card.style.display = 'block';
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    Pages._updateLivePreview();
     Pages._updateSEOIndicators();
     // FIX: setear dirty flag al primer input del usuario en cualquier campo del editor.
     // Esto permite que App.navigate() avise antes de perder cambios.
