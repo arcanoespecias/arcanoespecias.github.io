@@ -6997,6 +6997,7 @@ const Pages = {
   renderRecetasAdmin(container) {
     var categorias = ['Comida', 'Infusiones', 'Cocteleria'];
     var savedKey = localStorage.getItem('arcano_gemini_key') || '';
+    var savedToken = localStorage.getItem('arcano_api_token') || '';
     var h = '<div class="card mb-16">' +
       '<div class="card-header"><h3>Generar Receta con IA</h3></div>' +
       '<div class="card-body">' +
@@ -7006,7 +7007,7 @@ const Pages = {
           '<button class="btn btn-dark" onclick="Pages._saveGroqKey()">Guardar</button>' +
           '<span id="ra-key-status">' + (savedKey ? ' <span style="color:var(--green)">guardada</span>' : '') + '</span>' +
         '</div>' +
-        '<p class="text-sm text-muted mt-4">Obtene tu clave gratis en <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> (no requiere tarjeta). Modelo: <b>Gemini 3.6 Flash</b>.</p>' +
+        '<p class="text-sm text-muted mt-4">Obtén tu clave gratis en <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> (no requiere tarjeta). Modelo: <b>Gemini 3.6 Flash</b>.</p>' +
         '</div>' +
         '<div class="g2">' +
           '<div class="form-group"><label>Categoria</label>' +
@@ -7019,11 +7020,13 @@ const Pages = {
           '<input type="text" class="input" id="ra-tema" placeholder="Ej: curry, adobo...">' +
           '</div>' +
         '</div>' +
-        '<div class="form-group"><label>Idioma</label>' +
-        '<select class="input" id="ra-idioma">' +
-          '<option value="es">Espanol</option>' +
-          '<option value="en">English</option>' +
-        '</select></div>' +
+        '<div class="form-group"><label>Token del panel (envía el correo de autorización)</label>' +
+        '<div class="input-group">' +
+          '<input type="password" class="input" id="ra-api-token" placeholder="Igual a la variable ARCANO_ADMIN_TOKEN en Cloudflare" value="' + savedToken.replace(/"/g, '&quot;') + '">' +
+          '<button class="btn btn-dark" onclick="Pages._saveApiToken()">Guardar</button>' +
+        '</div>' +
+        '<p class="text-sm text-muted mt-4">Todo se genera en <b>español neutro</b>. Cada receta nace como <b>borrador</b>: te llega al correo y solo se publica cuando la autorizas en la lista de abajo.</p>' +
+        '</div>' +
         '<button class="btn btn-gold" id="ra-gen-btn" onclick="Pages.generarReceta()">Generar Receta con IA</button>' +
         '<span id="ra-gen-status" class="text-sm text-muted ml-12"></span>' +
       '</div>' +
@@ -7055,6 +7058,57 @@ const Pages = {
     localStorage.setItem('arcano_gemini_key', key);
     firebase.database().ref('arcano/db/config/gemini_key').set(key);
     if (statusEl) statusEl.innerHTML = ' <span style="color:var(--green)">guardada</span>';
+  },
+
+  _saveApiToken: function() {
+    var inp = document.getElementById('ra-api-token');
+    if (!inp) return;
+    localStorage.setItem('arcano_api_token', inp.value.trim());
+  },
+
+  _getApiToken: function() {
+    return localStorage.getItem('arcano_api_token') || '';
+  },
+
+  // Envia el correo "nueva receta pendiente de autorizacion" al admin.
+  // No bloquea el flujo: si falta el token o falla, solo avisa en el status.
+  _enviarCorreoReceta: function(receta, status) {
+    var token = Pages._getApiToken();
+    if (!token) {
+      if (status) status.innerHTML += ' <span style="color:var(--yellow)">Correo no enviado: guarda el token del panel arriba.</span>';
+      return;
+    }
+    try {
+      fetch('/api/receta-notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({
+          titulo: receta.titulo, categoria: receta.categoria, descripcion: receta.descripcion,
+          dificultad: receta.dificultad, tiempo: receta.tiempo, porciones: receta.porciones,
+          productos_usados: receta.productos_usados || [], ingredientes: receta.ingredientes || [],
+          pasos: receta.pasos || [], consejo_chef: receta.consejo_chef || ''
+        })
+      }).then(function(res) { return res.json().catch(function() { return {}; }); }).then(function(data) {
+        if (status && data && data.ok) status.innerHTML += ' <span style="color:var(--green)">Correo enviado al admin.</span>';
+      }).catch(function() {});
+    } catch(e) {}
+  },
+
+  // Autoriza una receta borrador: publica la pagina SEO + sitemap y la marca autorizada.
+  autorizarReceta: function(key) {
+    if (!key || !confirm('Autorizar y publicar esta receta?')) return;
+    var ref = firebase.database().ref('arcano/db/recetas/' + key);
+    ref.once('value', function(snap) {
+      var r = snap.val();
+      if (!r) return;
+      r._key = key;
+      ref.update({ estado: 'autorizada' }, function(err) {
+        if (err) { alert('Error al autorizar: ' + (err.message || err)); return; }
+        Pages._publishRecipeSEO(r);
+        Pages._updateSitemap();
+        Pages._loadRecetasAdmin();
+      });
+    });
   },
 
   _loadRecetasAdmin: function() {
@@ -7089,7 +7143,7 @@ const Pages = {
       listEl.innerHTML = '<p class="text-center text-muted">No hay recetas. Genera la primera con el boton de arriba.</p>';
       return;
     }
-    var h = '<div class="table-wrap"><table class="table"><thead><tr><th>Titulo</th><th>Img</th><th>Cat.</th><th>Dificultad</th><th>Tiempo</th><th>Productos</th><th>Fecha</th><th></th></tr></thead><tbody>';
+    var h = '<div class="table-wrap"><table class="table"><thead><tr><th>Titulo</th><th>Img</th><th>Cat.</th><th>Estado</th><th>Dificultad</th><th>Tiempo</th><th>Productos</th><th>Fecha</th><th></th></tr></thead><tbody>';
     for (var i = 0; i < recetas.length; i++) {
       var r = recetas[i];
       var prodsUsados = '';
@@ -7097,6 +7151,10 @@ const Pages = {
         prodsUsados = r.productos_usados.join(', ');
       }
       var diffColor = r.dificultad === 'Facil' ? 'text-green' : (r.dificultad === 'Dificil' ? 'text-red' : 'text-yellow');
+      // Estado del flujo de autorizacion: borrador (pendiente) o publicada
+      var estadoBadge;
+      if (r.estado === 'borrador') estadoBadge = '<span class="badge badge-gold">Borrador</span>';
+      else estadoBadge = '<span class="text-muted">Publicada</span>';
       // Celda de imagen: thumbnail si existe, o boton "+ Img" si no
       var imgCell;
       if (r.imagen_url) {
@@ -7111,11 +7169,12 @@ const Pages = {
         '<td class="fw7">' + (r.titulo || 'Sin titulo') + '</td>' +
         '<td>' + imgCell + '</td>' +
         '<td><span class="badge badge-gold">' + (r.categoria || '') + '</span></td>' +
+        '<td>' + estadoBadge + '</td>' +
         '<td class="' + diffColor + ' fw7">' + (r.dificultad || '-') + '</td>' +
         '<td>' + (r.tiempo || '-') + '</td>' +
         '<td class="text-sm">' + (prodsUsados || '-') + '</td>' +
         '<td class="text-sm text-muted">' + (r.fecha || '') + '</td>' +
-        '<td><button class="btn btn-sm btn-red" onclick="Pages.borrarReceta(\'' + r._key + '\')">X</button></td>' +
+        '<td>' + (r.estado === 'borrador' ? '<button class="btn btn-sm btn-gold" onclick="Pages.autorizarReceta(\'' + r._key + '\')">Autorizar y publicar</button> ' : '') + '<button class="btn btn-sm btn-red" onclick="Pages.borrarReceta(\'' + r._key + '\')">X</button></td>' +
         '</tr>';
     }
     h += '</tbody></table></div>';
@@ -7762,14 +7821,12 @@ const Pages = {
     var keyInput = document.getElementById('ra-groq-key');
     var catSelect = document.getElementById('ra-categoria');
     var temaInput = document.getElementById('ra-tema');
-    var idiomaSelect = document.getElementById('ra-idioma');
     var btn = document.getElementById('ra-gen-btn');
     var status = document.getElementById('ra-gen-status');
 
     var apiKey = keyInput.value.trim();
     var categoria = catSelect.value;
     var tema = temaInput.value.trim();
-    var idioma = idiomaSelect.value;
 
     if (!apiKey) { alert('Ingresa tu API Key de Gemini. Obtenla gratis en aistudio.google.com/apikey'); keyInput.focus(); return; }
     localStorage.setItem('arcano_gemini_key', apiKey);
@@ -7784,39 +7841,37 @@ const Pages = {
     status.textContent = 'Cargando productos y recetas existentes...';
 
     var allProductos = ArcanoDB.getProductosPublicados();
-    var productLines = [];
-    var catMap = { 'Comida': ['Comidas'], 'Infusiones': ['Infusiones'], 'Cocteleria': ['Cocteleria'] };
-    var catsOk = catMap[categoria] || ['Comidas'];
+    // Contexto RICO por producto: nombre + linea + region/estilo + perfil real
+    // (que especias lleva, tomado de la descripcion) + uso sugerido.
+    // Los blends NO se filtran por categoria: la IA puede cruzar lineas
+    // (ej: un blend de cocteleria glaseando costillas, un chai en un coctel)
+    // siempre que la pareja de sabores tenga sentido culinario.
+    var grupos = { comidas: [], infusiones: [], cocteleria: [], especias: [] };
+    var _trunc = function(s, n) { s = (s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
     for (var i = 0; i < allProductos.length; i++) {
       var p = allProductos[i];
-      var pCats = (p.categorias || [p.categoria] || []).map(function(c){return c.toLowerCase();});
-      var match = false;
-      for (var ci = 0; ci < catsOk.length; ci++) { if (pCats.indexOf(catsOk[ci].toLowerCase()) !== -1) { match = true; break; } }
-      if (!match) continue;
+      var pCats = (p.categorias || [p.categoria] || []).map(function(c){ return (c || '').toLowerCase(); });
+      var esCoct = pCats.indexOf('cocteleria') !== -1;
+      var esInf = pCats.indexOf('infusiones') !== -1;
+      var esEspecia = p._tipo === 'especia' && !esCoct && !esInf;
       var line = '- ' + p.nombre;
-      if (p.uso) line += ' (' + p.uso + ')';
-      productLines.push(line);
+      if (p.region) line += ' | Estilo: ' + p.region;
+      if (p.descripcion) line += ' | Perfil: ' + _trunc(p.descripcion, 150);
+      if (p.uso) line += ' | Uso: ' + _trunc(p.uso, 90);
+      if (esEspecia) grupos.especias.push(line);
+      else if (esCoct) grupos.cocteleria.push(line);
+      else if (esInf) grupos.infusiones.push(line);
+      else grupos.comidas.push(line);
     }
-    var otherLines = [];
-    for (var i = 0; i < allProductos.length && otherLines.length < 10; i++) {
-      var p = allProductos[i];
-      var pCats = (p.categorias || [p.categoria] || []).map(function(c){return c.toLowerCase();});
-      var match = false;
-      for (var ci = 0; ci < catsOk.length; ci++) { if (pCats.indexOf(catsOk[ci].toLowerCase()) !== -1) { match = true; break; } }
-      if (match) continue;
-      otherLines.push(p.nombre);
-    }
-    var productContext = productLines.join('\n');
-    if (otherLines.length > 0) productContext += '\nOtros: ' + otherLines.join(', ');
-    if (!productContext) productContext = '- Sin productos';
-
-    var langInstr = idioma === 'en'
-      ? 'Respond ONLY in English. All fields must be in English.'
-      : 'Responde SOLO en espanol. Todos los campos deben estar en espanol.';
+    var productContext =
+      'BLENDS DE COMIDAS (sazon para cocinar):\n' + (grupos.comidas.join('\n') || '- (ninguno publicado)') + '\n\n' +
+      'BLENDS DE INFUSIONES (para agua o leche caliente):\n' + (grupos.infusiones.join('\n') || '- (ninguno publicado)') + '\n\n' +
+      'BLENDS DE COCTELERIA (para cocteles, jarabes infusionados y rims):\n' + (grupos.cocteleria.join('\n') || '- (ninguno publicado)') + '\n\n' +
+      'ESPECIAS SUELTAS (apoyo, valen en cualquier receta):\n' + (grupos.especias.join('\n') || '- (ninguna publicada)');
 
     var temaInstr = tema
-      ? 'Tema especifico: ' + tema + '. La receta debe girar alrededor de este tema.'
-      : 'Elige un tema creativo y apetitoso que combine bien con la categoria.';
+      ? 'Tema especifico: "' + tema + '". La receta debe girar alrededor de este tema sin perder coherencia con el blend elegido.'
+      : 'Elige libremente el plato, la proteina o la base mas apetitosa que le quede al blend protagonista.';
 
     try {
       firebase.database().ref('arcano/db/recetas').once('value', function(snap) {
@@ -7830,30 +7885,46 @@ const Pages = {
         }
 
         var prompt =
-          'Eres un chef creativo experto en especias de la marca Arcano Especias.\n\n' +
-          'CATALOGO DE PRODUCTOS PUBLICADOS (usa SOLO nombres exactos de esta lista):\n' + productContext + '\n\n' +
-          'REGLAS:\n' +
-          '1. Usa al menos UN producto del catalogo (nombre exacto, copia literal).\n' +
-          '2. Si el producto tiene "uso sugerido", respeta esa orientacion.\n' +
-          '3. ' + langInstr + '\n' +
-          '4. 5 a 12 ingredientes con cantidades precisas.\n' +
-          '5. 5 a 8 pasos claros y en orden.\n' +
-          '6. productos_usados DEBE ser un array con al menos 1 nombre EXACTO del catalogo arriba.\n' +
-          '   Si mencionas un producto en ingredientes, su nombre EXACTO debe estar en productos_usados.\n' +
-          '   NO inventes nombres. Si un ingrediente no es del catalogo, no lo pongas en productos_usados.\n' +
-          '7. La receta debe ser ORIGINAL, diferente a las existentes.\n' +
-          '8. EXPRESION: ESPAÑOL NEUTRO. Sin voseo, sin argentismos, sin "vos", sin "che", sin "pibe". Usar "tú" y "tienes" (ej: "agrega", "mezcla", "deja reposar", NO "agregá", "mezclá", "dejá").\n' +
+          'Eres el chef de marca de ARCANO ESPECIAS, una tienda artesanal de especias y blends en Medellin, Colombia. ' +
+          'Tu trabajo es crear UNA receta publicable para el blog de la marca: apetitosa, creible y posible en una cocina colombiana normal.\n\n' +
+
+          '## CATALOGO DE PRODUCTOS PUBLICADOS (unicos nombres validos; si usas un producto, copia su nombre EXACTO)\n' +
+          productContext + '\n\n' +
+
+          '## TAREA\n' +
+          'Crea UNA receta de categoria: ' + categoria + '. ' + temaInstr + '\n\n' +
+
+          '## REGLAS DE COHERENCIA (no negociables)\n' +
+          '1. UN SOLO blend Arcano como protagonista. Es el alma del plato y debe aparecer en al menos 2 pasos (ej: sazona al inicio y se ajusta al final). Puedes apoyarte en especias sueltas del catalogo, sin que compitan con el blend.\n' +
+          '2. COCINA COHERENTE CON EL BLEND: respeta su origen y su perfil. Ejemplos: Bangkok Curry -> tailandesa; Ras el Hanout -> magrebi; Berbere -> etiope; Cajun Louisiana -> sur de EE. UU.; Chai Imperial -> india; Sal de Ajo -> universal. El campo "Perfil:" te dice que especias lleva realmente cada blend: construye la receta sobre ellas.\n' +
+          '3. CRUCE LIBRE ENTRE LINEAS cuando el sabor lo justifique: un blend de cocteleria puede glasear unas costillas o perfumar un postre; un blend de comidas puede infundirse en leche; un blend de infusiones puede entrar en un coctel como jarabe infusionado. Si cruzas lineas, la tecnica y los acompanamientos deben tener sentido con el perfil del blend.\n' +
+          '4. COMPATIBILIDAD DE SABORES ante todo: nada de especias dulces (canela, clavo, cardamomo) sobre pescado crudo o mariscos delicados; nada de picante sobre picante; nunca mezcles 2 blends Arcano en la misma receta.\n' +
+          '5. INGREDIENTES CONSEGUIBLES en supermercados y plazas de Colombia (Exito, Carrefour, plazas de mercado): pollo, res, cerdo, camarones, trucha, tomate, cebolla, ajo, pimenton, papa, yuca, platano, zanahoria, limon, naranja, maracuya, coco, crema de leche, panela, miel. Si un ingrediente es poco comun, indica el sustituto entre parentesis dentro del mismo ingrediente.\n' +
+          '6. CANTIDADES DE CHEF: los blends son concentrados, usa 1 a 2 cucharaditas por 4 porciones (maximo 1 cucharada). Prohibido "3 cucharadas de cayena".\n' +
+          '7. TECNICA REAL Y VERIFICABLE: cada paso indica nivel de fuego o temperatura (ej: fuego medio, horno a 200 °C), tiempo (ej: 8-10 min) y senal visual (ej: "hasta dorar", "hasta que la salsa cubra la cuchara"). PROHIBIDO pasos vagos tipo "cocina hasta estar listo".\n\n' +
+
+          '## FORMATO SEGUN CATEGORIA\n' +
+          '- COMIDA: proteina o base principal + tecnica clara + guarnicion sugerida dentro del ultimo paso. Tiempo y porciones reales.\n' +
+          '- INFUSIONES: base (agua, leche o alternativa vegetal), temperatura del agua (ej: 90 °C, sin hervir la leche), tiempo de infusion tapado, endulzante opcional (miel o panela), rendimiento en tazas. Sin sal, sin proteina, sin licor; una variante fria puede ir como nota final del ultimo paso.\n' +
+          '- COCTELERIA: bebida base + tecnica (batido en coctelera, construido en vaso, revuelto) + tipo de hielo + copa + guarnicion. El blend entra como jarabe infusionado, rim o polvo aromatico. El ultimo paso incluye SIEMPRE la version sin alcohol (mocktail) como nota.\n\n' +
+
+          '## ESTILO\n' +
+          '- ESPAÑOL NEUTRO en todo el texto: imperativos neutros ("agrega", "mezcla", "deja reposar", "precalienta"). PROHIBIDO el voseo ("agregá", "mezclá", "dejá") y los argentismos.\n' +
+          '- titulo: apetitoso y claro, maximo 70 caracteres, sin comillas ni signos de exclamacion.\n' +
+          '- descripcion: 2-3 oraciones que den ganas de cocinarla (que es, que aporta el blend, para que momento). Nada de adjetivos vacios repetidos.\n' +
+          '- consejo_chef: 1 tip practico con oficio (conservacion, sustituto, momento exacto de agregar el blend, como recuperar una salsa).\n' +
+          '- imagen_prompt: 1 oracion EN INGLES describiendo el plato terminado y servido, luz natural lateral, fondo oscuro rustico, estilo editorial de revista gastronomica.\n\n' +
           existingBlock + '\n\n' +
-          'Crea una receta de ' + categoria + '. ' + temaInstr + '\n\n' +
-          'Responde SOLO con JSON valido (sin markdown, sin backticks, sin texto antes o despues) con esta estructura:\n' +
-          '{"titulo": "...", "descripcion": "... (2-3 oraciones)", "categoria": "' + categoria + '", ' +
+          '## SALIDA\n' +
+          'Responde SOLO con JSON valido (sin markdown, sin backticks, sin texto antes o despues) con esta estructura exacta:\n' +
+          '{"titulo": "...", "descripcion": "...", "categoria": "' + categoria + '", ' +
           '"dificultad": "Facil" o "Media" o "Dificil", ' +
-          '"tiempo": "... (ej: 30 min)", "porciones": "... (ej: 4 porciones)", ' +
-          '"productos_usados": ["Nombre Exacto del Producto del Catalogo"], ' +
-          '"ingredientes": ["1 cucharadita de Nombre Exacto del Producto", "200g de proteina", ...], ' +
-          '"pasos": ["Paso 1: ...", "Paso 2: ...", ...], ' +
-          '"imagen_prompt": "descripcion visual del plato (en ingles, 1 oracion)"}\n\n' +
-          'RECORDATORIO FINAL: productos_usados[] debe contener al menos 1 nombre exacto del catalogo. ' +
+          '"tiempo": "ej: 35 min", "porciones": "ej: 4 porciones", ' +
+          '"productos_usados": ["Nombre Exacto del Catalogo"], ' +
+          '"ingredientes": ["cantidad + unidad + nombre (ej: 1 cucharadita de Nombre Exacto del Catalogo)", ...], ' +
+          '"pasos": ["...", ...], "consejo_chef": "...", "imagen_prompt": "..."}\n\n' +
+          'RECORDATORIO FINAL: productos_usados[] debe contener al menos 1 nombre EXACTO del catalogo de arriba. ' +
+          'Si mencionas un producto en ingredientes, su nombre EXACTO va en productos_usados. ' +
           'Si no hay coincidencia exacta, NO lo pongas.';
 
         status.textContent = 'Consultando Gemini 3.6 Flash...';
@@ -7865,7 +7936,7 @@ const Pages = {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.8, maxOutputTokens: 4000 }
+            generationConfig: { temperature: 0.75, maxOutputTokens: 4000, responseMimeType: 'application/json' }
           })
         })
         .then(function(res) {
@@ -7896,7 +7967,7 @@ const Pages = {
           if (!Array.isArray(receta.productos_usados) || receta.productos_usados.length === 0) {
             throw new Error('La receta no incluye productos_usados o el campo está vacío. ' +
               'La IA debe devolver al menos 1 nombre exacto del catálogo. ' +
-              'Volvé a generar la receta.');
+              'Vuelve a generar la receta.');
           }
           // Validar coincidencia exacta (normalizada) con productos enTienda=true
           function _normForMatch(s) {
@@ -7921,7 +7992,7 @@ const Pages = {
           if (productosValidos.length === 0) {
             throw new Error('productos_usados no contiene ningún nombre exacto del catálogo. ' +
               'Nombres recibidos: ' + receta.productos_usados.join(', ') + '. ' +
-              'Volvé a generar la receta.');
+              'Vuelve a generar la receta.');
           }
           if (productosInvalidos.length > 0) {
             // Avisar pero permitir guardar (filtrando los inválidos)
@@ -7936,15 +8007,20 @@ const Pages = {
           // el título se edite después (evita que la regeneración cree un archivo nuevo)
           receta.slug_publicado = Pages._titleToSlug(receta.titulo);
           if (!receta.categoria) receta.categoria = categoria;
+          // FLUJO DE AUTORIZACION: toda receta nueva nace como BORRADOR.
+          // NO se publica en el sitio hasta que el admin la autorice desde la
+          // lista (boton "Autorizar y publicar"). Al guardar se envia un
+          // correo con la receta completa al correo del admin.
+          receta.estado = 'borrador';
           try {
             firebase.database().ref('arcano/db/recetas').push(receta, function(err) {
               if (err) { status.textContent = 'Generada pero error al guardar: ' + (err.message || err); }
               else {
-                status.innerHTML = '<span style="color:var(--green)">Guardada: ' + receta.titulo + '. Generando imagen...</span>';
+                status.innerHTML = '<span style="color:var(--gold)">Borrador guardado: ' + receta.titulo + '. Enviando correo para autorizacion...</span>';
                 Pages._loadRecetasAdmin();
-                Pages._publishRecipeSEO(receta);
-                Pages._updateSitemap();
+                Pages._enviarCorreoReceta(receta, status);
                 // Generar imagen automaticamente con el prompt que devolvio la IA
+                // (queda lista para revisar y autorizar)
                 firebase.database().ref('arcano/db/recetas').orderByChild('titulo').equalTo(receta.titulo).limitToLast(1).once('value', function(snap) {
                   var data = snap.val();
                   if (data) {
@@ -10425,8 +10501,12 @@ const Pages = {
     }
     
     var ogImage = hasRealImage ? imagen_url : (BASE + '/icons/arcano-logo.webp');
+    // Consejo del chef (opcional, generado por la IA con el nuevo prompt)
+    var tipHtml = recipe.consejo_chef
+      ? '<div class="productos-usados" style="margin-top:24px"><h3>Consejo del chef</h3><p style="margin:0">' + esc(recipe.consejo_chef) + '</p></div>'
+      : '';
     
-    var html = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width,initial-scale=1.0">\n<title>' + esc(titulo) + ' \u2014 Arcano Especias</title>\n<meta name="description" content="' + esc(descripcion) + '">\n<link rel="canonical" href="' + pageUrl + '">\n<meta property="og:type" content="article">\n<meta property="og:title" content="' + esc(titulo) + '">\n<meta property="og:description" content="' + esc(descripcion) + '">\n<meta property="og:url" content="' + pageUrl + '">\n<meta property="og:image" content="' + esc(ogImage) + '">\n<meta property="og:locale" content="es_CO">\n<meta property="og:site_name" content="Arcano Especias">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="' + esc(titulo) + '">\n<meta name="twitter:description" content="' + esc(descripcion) + '">\n<meta name="twitter:image" content="' + esc(ogImage) + '">\n<script type="application/ld+json">' + schema + '<\\/script>\n<script type="application/ld+json">' + breadcrumb + '<\\/script>\n<style>body{margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#1b0b07;color:#f0e6d3;line-height:1.7}.container{max-width:720px;margin:0 auto;padding:20px 16px}a{color:#c9a84c;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:1.6rem;color:#c9a84c;margin-bottom:8px;line-height:1.3}.meta{color:#a08b6e;font-size:.85rem;margin-bottom:24px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}.meta .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.75rem;font-weight:600}.badge-easy{background:#2d5a27;color:#8fce80}.badge-medium{background:#5a4a1a;color:#e8c95a}.badge-hard{background:#5a1a1a;color:#e87c7c}.back{display:inline-block;margin-bottom:24px;padding:8px 16px;border:1px solid #c9a84c;border-radius:6px;color:#c9a84c;font-size:.85rem}.back:hover{background:#c9a84c;color:#1b0b07;text-decoration:none}img.hero{width:100%;border-radius:8px;margin-bottom:24px;max-height:400px;object-fit:cover}.content h2{color:#c9a84c;margin-top:32px;margin-bottom:12px;font-size:1.2rem}.content ul,.content ol{margin-bottom:16px;padding-left:24px}.content li{margin-bottom:6px}.productos-usados{margin-top:36px;padding:20px;background:#231510;border-radius:10px;border:1px solid #3d2515}.productos-usados h3{color:#c9a84c;margin:0 0 12px 0;font-size:1rem}.pu-list{display:flex;flex-direction:column;gap:10px}.pu-card{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.pu-chip{display:inline-block;padding:8px 14px;background:#2d1a10;border:1px solid #c9a84c;border-radius:20px;color:#c9a84c;font-size:.85rem;flex:1;text-align:center}.pu-chip:hover{background:#c9a84c;color:#1b0b07;text-decoration:none}.pu-cart{display:inline-block;padding:8px 16px;background:#c9a84c;color:#1b0b07;border-radius:8px;font-size:.85rem;font-weight:600;white-space:nowrap}.pu-cart:hover{background:#e8b84b;text-decoration:none}.footer{text-align:center;margin-top:48px;padding-top:24px;border-top:1px solid #2d1a10;color:#6b5a42;font-size:.8rem}</style>\n</head>\n<body>\n<div class="container">\n<a href="' + BASE + '/" class="back">&larr; Volver a la tienda</a>\n<h1>' + esc(titulo) + '</h1>\n<div class="meta">\n<span>' + esc(categoria) + '</span>\n<span class="badge ' + diffClass + '">' + esc(dificultad) + '</span>\n' + (tiempo ? '<span>' + esc(tiempo) + '</span>\n' : '') + (porciones ? '<span>' + esc(porciones) + '</span>\n' : '') + '<span>' + fecha + '</span>\n</div>\n' + (hasRealImage ? '<img class="hero" src="' + esc(imagen_url) + '" alt="' + esc(titulo) + '" loading="lazy">' : '') + '\n<div class="content">\n<h2>Ingredientes</h2>\n<ul>' + ingsHtml + '</ul>\n<h2>Preparacion</h2>\n<ol>' + stepsHtml + '</ol>\n</div>\n' + puHtml + '\n<div class="footer">Arcano Especias &mdash; Especias y Blends artesanales del mundo &middot; <a href="' + BASE + '/politica-envios/" style="color:#6b5a42">Envíos</a> &middot; <a href="' + BASE + '/politica-devoluciones/" style="color:#6b5a42">Devoluciones</a></div>\n</div>\n</body>\n</html>';
+    var html = '<!DOCTYPE html>\n<html lang="es">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width,initial-scale=1.0">\n<title>' + esc(titulo) + ' \u2014 Arcano Especias</title>\n<meta name="description" content="' + esc(descripcion) + '">\n<link rel="canonical" href="' + pageUrl + '">\n<meta property="og:type" content="article">\n<meta property="og:title" content="' + esc(titulo) + '">\n<meta property="og:description" content="' + esc(descripcion) + '">\n<meta property="og:url" content="' + pageUrl + '">\n<meta property="og:image" content="' + esc(ogImage) + '">\n<meta property="og:locale" content="es_CO">\n<meta property="og:site_name" content="Arcano Especias">\n<meta name="twitter:card" content="summary_large_image">\n<meta name="twitter:title" content="' + esc(titulo) + '">\n<meta name="twitter:description" content="' + esc(descripcion) + '">\n<meta name="twitter:image" content="' + esc(ogImage) + '">\n<script type="application/ld+json">' + schema + '<\\/script>\n<script type="application/ld+json">' + breadcrumb + '<\\/script>\n<style>body{margin:0;padding:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#1b0b07;color:#f0e6d3;line-height:1.7}.container{max-width:720px;margin:0 auto;padding:20px 16px}a{color:#c9a84c;text-decoration:none}a:hover{text-decoration:underline}h1{font-size:1.6rem;color:#c9a84c;margin-bottom:8px;line-height:1.3}.meta{color:#a08b6e;font-size:.85rem;margin-bottom:24px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}.meta .badge{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.75rem;font-weight:600}.badge-easy{background:#2d5a27;color:#8fce80}.badge-medium{background:#5a4a1a;color:#e8c95a}.badge-hard{background:#5a1a1a;color:#e87c7c}.back{display:inline-block;margin-bottom:24px;padding:8px 16px;border:1px solid #c9a84c;border-radius:6px;color:#c9a84c;font-size:.85rem}.back:hover{background:#c9a84c;color:#1b0b07;text-decoration:none}img.hero{width:100%;border-radius:8px;margin-bottom:24px;max-height:400px;object-fit:cover}.content h2{color:#c9a84c;margin-top:32px;margin-bottom:12px;font-size:1.2rem}.content ul,.content ol{margin-bottom:16px;padding-left:24px}.content li{margin-bottom:6px}.productos-usados{margin-top:36px;padding:20px;background:#231510;border-radius:10px;border:1px solid #3d2515}.productos-usados h3{color:#c9a84c;margin:0 0 12px 0;font-size:1rem}.pu-list{display:flex;flex-direction:column;gap:10px}.pu-card{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.pu-chip{display:inline-block;padding:8px 14px;background:#2d1a10;border:1px solid #c9a84c;border-radius:20px;color:#c9a84c;font-size:.85rem;flex:1;text-align:center}.pu-chip:hover{background:#c9a84c;color:#1b0b07;text-decoration:none}.pu-cart{display:inline-block;padding:8px 16px;background:#c9a84c;color:#1b0b07;border-radius:8px;font-size:.85rem;font-weight:600;white-space:nowrap}.pu-cart:hover{background:#e8b84b;text-decoration:none}.footer{text-align:center;margin-top:48px;padding-top:24px;border-top:1px solid #2d1a10;color:#6b5a42;font-size:.8rem}</style>\n</head>\n<body>\n<div class="container">\n<a href="' + BASE + '/" class="back">&larr; Volver a la tienda</a>\n<h1>' + esc(titulo) + '</h1>\n<div class="meta">\n<span>' + esc(categoria) + '</span>\n<span class="badge ' + diffClass + '">' + esc(dificultad) + '</span>\n' + (tiempo ? '<span>' + esc(tiempo) + '</span>\n' : '') + (porciones ? '<span>' + esc(porciones) + '</span>\n' : '') + '<span>' + fecha + '</span>\n</div>\n' + (hasRealImage ? '<img class="hero" src="' + esc(imagen_url) + '" alt="' + esc(titulo) + '" loading="lazy">' : '') + '\n<div class="content">\n<h2>Ingredientes</h2>\n<ul>' + ingsHtml + '</ul>\n<h2>Preparacion</h2>\n<ol>' + stepsHtml + '</ol>\n' + tipHtml + '\n</div>\n' + puHtml + '\n<div class="footer">Arcano Especias &mdash; Especias y Blends artesanales del mundo &middot; <a href="' + BASE + '/politica-envios/" style="color:#6b5a42">Envíos</a> &middot; <a href="' + BASE + '/politica-devoluciones/" style="color:#6b5a42">Devoluciones</a></div>\n</div>\n</body>\n</html>';
     var path = 'recetas/' + slug + '.html';
     var b64 = btoa(unescape(encodeURIComponent(html)));
     Pages._uploadToGitHub(path, b64, 'receta SEO: ' + titulo).then(function() {

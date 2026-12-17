@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arcano-tienda-v10';
+const CACHE_NAME = 'arcano-tienda-v11';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

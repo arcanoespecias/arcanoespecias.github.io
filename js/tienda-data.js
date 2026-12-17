@@ -900,7 +900,11 @@ function initRecetas() {
     if (data) {
       var keys = Object.keys(data);
       for (var i = 0; i < keys.length; i++) {
-        var r = data[keys[i]]; r._key = keys[i]; _recetas.push(r);
+        var r = data[keys[i]]; r._key = keys[i];
+        // Borradores IA: no visibles en la tienda hasta que el admin
+        // los autorice desde el panel (estado 'borrador')
+        if (r.estado === 'borrador') continue;
+        _recetas.push(r);
       }
     }
     _recetas.sort(function(a, b) { return (b.fecha || '').localeCompare(a.fecha || ''); });
